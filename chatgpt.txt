@@ -3072,3 +3072,9 @@ API / CAPABILITY MATRIX (do not confuse Discord client features with bot feature
 - Коммиты Ticket-Bot: forum API 9f5931e9804aaf82adea22dd8799ab41c0eb4c58; pin permissions 815dd05642eb188ee6c7b546ca745ae77cb642b6; README ae36f10a51ab175a18c8d3549a4b23c913a08932.
 - CI GastWorld dashboard и bot syntax запускался; проверки UI/API на основных коммитах прошли. На момент записи последние follow-up runs 47515314766 (GastWorld bot syntax) и 47515321922 (Ticket-Bot CI) были ещё in_progress/queued; проверить итог перед заявлением о полном CI success. Runtime в Discord ещё не проверен.
 - Для применения обновить Gandon-bot на основном Bot-Hosting service и перезапустить основной GastWorld Bot (его процесс запускает Discord bot + dashboard API). Обновить отдельный Ticket-Bot service и перезапустить его, чтобы форумные API работали при переключении на Ticket Bot. Это разные процессы; runtime проверка остаётся после деплоя.
+
+87. CI ПОДТВЕРЖДЕНИЕ DISCORD FORUMS (2026-12-05)
+- GastWorld bot syntax run 47515314766 для commit f10bd32e92 завершился completed/success.
+- GastWorld dashboard syntax run 47515254849 для commit 6041dfd45b завершился completed/success; UI commits 1ab4d103ba, 3df1338784, 6006691095, 3b93b0a356 и API commit f779355a5c также имеют успешные dashboard checks.
+- Ticket-Bot forum API run 47515290464 для commit 9f5931e980 завершился completed/success; follow-up permission run 47515321922 для commit 815dd05642 завершился completed/success; README run 47515341043 также success.
+- Все доступные проверки синтаксиса/CI по текущей реализации завершились успешно. Live Discord runtime всё ещё требует обновления сервисов и проверки на реальных forum channels; не заявлять, что действия проверены в Discord до такой проверки.
