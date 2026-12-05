@@ -5116,7 +5116,7 @@ async def panel_guild_channels(guild_id):
     ]
     channels = []
     all_channels = sorted(
-        [*guild.text_channels, *guild.voice_channels, *guild.stage_channels],
+        [channel for channel in guild.channels if isinstance(channel, (discord.TextChannel, discord.ForumChannel, discord.VoiceChannel, discord.StageChannel))],
         key=lambda item: (item.position, item.name.casefold())
     )
     for channel in all_channels:
@@ -5130,7 +5130,18 @@ async def panel_guild_channels(guild_id):
             "category_name": channel.category.name if channel.category else "Без категории",
             "position": channel.position,
         }
-        if isinstance(channel, discord.TextChannel):
+        if isinstance(channel, discord.ForumChannel):
+            channels.append({
+                **base,
+                "type": "forum",
+                "can_send": bool(permissions.send_messages and permissions.create_public_threads),
+                "can_history": bool(permissions.read_message_history),
+                "can_manage_threads": bool(permissions.manage_threads),
+                "can_send_in_threads": bool(permissions.send_messages_in_threads),
+                "can_pin_messages": bool(permissions.pin_messages or permissions.manage_messages),
+                "available_tags": [{"id": str(tag.id), "name": tag.name, "moderated": bool(getattr(tag, "moderated", False))} for tag in channel.available_tags],
+            })
+        elif isinstance(channel, discord.TextChannel):
             channels.append({
                 **base,
                 "can_send": bool(permissions.send_messages),
@@ -5637,6 +5648,186 @@ async def panel_guild_emojis(guild_id):
     return {"guild_id": str(guild.id), "emojis": emojis}
 
 
+async def panel_forum_posts(channel_id, include_archived=True):
+    if not bot.is_ready():
+        raise RuntimeError("Discord-бот ещё подключается.")
+    if not str(channel_id).isdigit():
+        raise ValueError("Некорректный ID форума.")
+    forum = await bot.fetch_channel(int(channel_id))
+    if not isinstance(forum, discord.ForumChannel):
+        raise ValueError("Выбранный канал не является форумом.")
+    permissions = forum.permissions_for(forum.guild.me)
+    if not permissions.view_channel or not permissions.read_message_history:
+        raise PermissionError("У бота нет прав просматривать публикации этого форума.")
+
+    threads = {str(thread.id): thread for thread in forum.threads}
+    if include_archived:
+        try:
+            async for thread in forum.archived_threads(limit=100):
+                threads[str(thread.id)] = thread
+        except discord.Forbidden:
+            pass
+        except discord.HTTPException:
+            pass
+
+    posts = []
+    for thread in sorted(threads.values(), key=lambda item: (item.last_message_id or item.id), reverse=True):
+        starter = None
+        try:
+            starter = await thread.fetch_message(thread.id)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            pass
+        tags = [{"id": str(tag.id), "name": tag.name, "moderated": bool(getattr(tag, "moderated", False))} for tag in (thread.applied_tags or [])]
+        posts.append({
+            "id": str(thread.id),
+            "name": thread.name,
+            "owner_id": str(thread.owner_id or ""),
+            "created_at": thread.created_at.isoformat() if thread.created_at else "",
+            "archived": bool(thread.archived),
+            "locked": bool(thread.locked),
+            "message_count": int(thread.message_count or 0),
+            "member_count": int(thread.member_count or 0),
+            "last_message_id": str(thread.last_message_id or ""),
+            "tags": tags,
+            "is_subscribed": bool(getattr(thread, "me", None)),
+            "url": f"https://discord.com/channels/{forum.guild.id}/{thread.id}",
+            "starter": {
+                "content": starter.content if starter else "",
+                "author": await panel_dm_user_payload(starter.author) if starter else None,
+                "pinned": bool(starter.pinned) if starter else False,
+                "attachments": [{"filename": item.filename, "url": item.url, "content_type": item.content_type or ""} for item in starter.attachments[:5]] if starter else [],
+            },
+        })
+    available_tags = [{"id": str(tag.id), "name": tag.name, "moderated": bool(getattr(tag, "moderated", False))} for tag in forum.available_tags]
+    return {
+        "forum": {"id": str(forum.id), "name": forum.name, "guild_id": str(forum.guild.id), "available_tags": available_tags},
+        "posts": posts,
+    }
+
+
+async def panel_thread_history(thread_id, limit=100):
+    if not bot.is_ready():
+        raise RuntimeError("Discord-бот ещё подключается.")
+    if not str(thread_id).isdigit():
+        raise ValueError("Некорректный ID публикации.")
+    thread = await bot.fetch_channel(int(thread_id))
+    if not isinstance(thread, discord.Thread):
+        raise ValueError("Публикация форума не найдена.")
+    permissions = thread.permissions_for(thread.guild.me)
+    if not permissions.view_channel or not permissions.read_message_history:
+        raise PermissionError("У бота нет прав просматривать историю публикации.")
+    messages = []
+    async for message in thread.history(limit=max(1, min(int(limit), 100))):
+        messages.append({
+            "id": str(message.id),
+            "content": message.content or "",
+            "created_at": message.created_at.isoformat(),
+            "edited_at": message.edited_at.isoformat() if message.edited_at else "",
+            "author": await panel_dm_user_payload(message.author),
+            **(await panel_message_mentions(message)),
+            "attachments": [{"filename": item.filename, "url": item.url, "content_type": item.content_type or ""} for item in message.attachments[:10]],
+            "embeds": [panel_discord_embed_payload(item) for item in message.embeds[:5]],
+            "pinned": bool(message.pinned),
+            "reactions": [{"emoji": str(reaction.emoji), "name": str(reaction.emoji), "count": reaction.count, "me": reaction.me} for reaction in message.reactions],
+            "stickers": [{"id": str(item.id), "name": item.name, "url": str(item.url), "format": str(item.format)} for item in message.stickers],
+        })
+    messages.reverse()
+    parent = thread.parent
+    return {
+        "channel": {"id": str(thread.id), "name": thread.name, "guild_id": str(thread.guild.id), "parent_id": str(parent.id) if parent else ""},
+        "thread": {"id": str(thread.id), "name": thread.name, "archived": bool(thread.archived), "locked": bool(thread.locked), "owner_id": str(thread.owner_id or ""), "url": f"https://discord.com/channels/{thread.guild.id}/{thread.id}", "can_send": bool(permissions.send_messages_in_threads), "can_manage_threads": bool(permissions.manage_threads), "can_pin_messages": bool(permissions.pin_messages or permissions.manage_messages)},
+        "messages": messages,
+    }
+
+
+async def panel_forum_create_post(channel_id, title, content, tag_ids=None):
+    if not bot.is_ready():
+        raise RuntimeError("Discord-бот ещё подключается.")
+    if not str(channel_id).isdigit():
+        raise ValueError("Некорректный ID форума.")
+    title = str(title or "").strip()[:100]
+    content = str(content or "").strip()
+    if not title or not content:
+        raise ValueError("Укажи заголовок и текст публикации.")
+    if len(content) > 2000:
+        raise ValueError("Текст публикации не должен превышать 2000 символов.")
+    forum = await bot.fetch_channel(int(channel_id))
+    if not isinstance(forum, discord.ForumChannel):
+        raise ValueError("Выбранный канал не является форумом.")
+    permissions = forum.permissions_for(forum.guild.me)
+    if not permissions.view_channel or not permissions.send_messages or not permissions.create_public_threads:
+        raise PermissionError("Для создания публикаций боту нужны права Send Messages и Create Public Threads.")
+    valid_tags = {str(tag.id): tag for tag in forum.available_tags}
+    selected = []
+    for tag_id in tag_ids or []:
+        tag = valid_tags.get(str(tag_id))
+        if tag is None:
+            raise ValueError("Одна из выбранных меток форума больше недоступна.")
+        if getattr(tag, "moderated", False) and not permissions.manage_threads:
+            raise PermissionError("Для установки одной из выбранных меток требуется Manage Threads.")
+        selected.append(tag)
+    result = await forum.create_thread(name=title, content=content, applied_tags=selected, reason="GastWorld Discord dashboard")
+    thread = result.thread
+    return {"ok": True, "thread": {"id": str(thread.id), "name": thread.name, "url": f"https://discord.com/channels/{forum.guild.id}/{thread.id}"}}
+
+
+async def panel_forum_thread_action(thread_id, action, payload=None):
+    if not bot.is_ready():
+        raise RuntimeError("Discord-бот ещё подключается.")
+    if not str(thread_id).isdigit():
+        raise ValueError("Некорректный ID публикации.")
+    thread = await bot.fetch_channel(int(thread_id))
+    if not isinstance(thread, discord.Thread) or not isinstance(thread.parent, discord.ForumChannel):
+        raise ValueError("Публикация форума не найдена.")
+    permissions = thread.permissions_for(thread.guild.me)
+    payload = payload or {}
+    action = str(action or "").strip().lower()
+    if action in {"archive", "unarchive", "lock", "unlock", "delete", "edit"} and not permissions.manage_threads:
+        raise PermissionError("Для управления публикациями боту требуется право Manage Threads.")
+    if action == "subscribe":
+        await thread.join()
+    elif action == "unsubscribe":
+        await thread.leave()
+    elif action in {"archive", "unarchive", "lock", "unlock"}:
+        changes = {}
+        if action in {"archive", "unarchive"}:
+            changes["archived"] = action == "archive"
+        else:
+            changes["locked"] = action == "lock"
+        await thread.edit(**changes, reason="GastWorld Discord dashboard")
+    elif action == "pin":
+        if not (permissions.pin_messages or permissions.manage_messages):
+            raise PermissionError("Для закрепления публикации боту нужно право Pin Messages.")
+        starter = await thread.fetch_message(thread.id)
+        if not starter.pinned:
+            await starter.pin(reason="GastWorld Discord dashboard")
+    elif action == "unpin":
+        if not (permissions.pin_messages or permissions.manage_messages):
+            raise PermissionError("Для открепления публикации боту нужно право Pin Messages.")
+        starter = await thread.fetch_message(thread.id)
+        if starter.pinned:
+            await starter.unpin(reason="GastWorld Discord dashboard")
+    elif action == "edit":
+        title = str(payload.get("title") or "").strip()[:100]
+        if not title:
+            raise ValueError("Заголовок публикации не может быть пустым.")
+        await thread.edit(name=title, reason="GastWorld Discord dashboard")
+        content = str(payload.get("content") or "").strip()
+        content_updated = False
+        if content:
+            starter = await thread.fetch_message(thread.id)
+            if starter.author.id != bot.user.id:
+                raise PermissionError("Заголовок изменён, но текст чужой публикации может изменить только её автор. Ответь в обсуждении или попроси автора отредактировать текст.")
+            await starter.edit(content=content)
+            content_updated = True
+        return {"ok": True, "action": action, "content_updated": content_updated, "thread": {"id": str(thread.id), "name": thread.name}}
+    elif action == "delete":
+        await thread.delete(reason="Удалено через GastWorld Discord dashboard")
+    else:
+        raise ValueError("Неизвестное действие с публикацией.")
+    return {"ok": True, "action": action, "thread_id": str(thread_id), "archived": bool(getattr(thread, "archived", False)), "locked": bool(getattr(thread, "locked", False)), "is_subscribed": action == "subscribe" or (False if action == "unsubscribe" else bool(getattr(thread, "me", None)))}
+
+
 async def panel_channel_history(channel_id, limit=100):
     if not bot.is_ready():
         raise RuntimeError("Discord-бот ещё подключается.")
@@ -5833,6 +6024,10 @@ async def run_services():
         "settings_event_permission": panel_settings_event_permission_context,
         "settings_event_manage_permission": panel_settings_event_manage_permission_context,
         "discord_emojis": panel_guild_emojis,
+        "discord_forum_posts": panel_forum_posts,
+        "discord_thread_history": panel_thread_history,
+        "discord_forum_create_post": panel_forum_create_post,
+        "discord_forum_thread_action": panel_forum_thread_action,
         "discord_channel_history": panel_channel_history,
         "discord_channel_send": panel_channel_send,
         "discord_message_edit": panel_message_edit,
