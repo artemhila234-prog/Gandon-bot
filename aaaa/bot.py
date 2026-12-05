@@ -5134,7 +5134,7 @@ async def panel_guild_channels(guild_id):
             channels.append({
                 **base,
                 "type": "forum",
-                "can_send": bool(permissions.send_messages and permissions.create_public_threads),
+                "can_send": bool(permissions.send_messages),
                 "can_history": bool(permissions.read_message_history),
                 "can_manage_threads": bool(permissions.manage_threads),
                 "can_send_in_threads": bool(permissions.send_messages_in_threads),
@@ -5756,8 +5756,8 @@ async def panel_forum_create_post(channel_id, title, content, tag_ids=None):
     if not isinstance(forum, discord.ForumChannel):
         raise ValueError("Выбранный канал не является форумом.")
     permissions = forum.permissions_for(forum.guild.me)
-    if not permissions.view_channel or not permissions.send_messages or not permissions.create_public_threads:
-        raise PermissionError("Для создания публикаций боту нужны права Send Messages и Create Public Threads.")
+    if not permissions.view_channel or not permissions.send_messages:
+        raise PermissionError("Для создания публикаций боту нужно право Send Messages в форуме.")
     valid_tags = {str(tag.id): tag for tag in forum.available_tags}
     selected = []
     for tag_id in tag_ids or []:
