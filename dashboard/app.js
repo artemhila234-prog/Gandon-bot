@@ -1408,7 +1408,7 @@ function dcRenderMessageContent(parent,message){
   }
   if(cursor<content.length)dcAppendInlineMarkdown(parent,content.slice(cursor));
 }
-function dcActiveMessageChannelId(){return dcActiveChannel?.id||dcActiveDmChannelId||"";}
+function dcActiveMessageChannelId(){return dcActiveForumThread?.id||dcActiveChannel?.id||dcActiveDmChannelId||"";}
 async function dcMessageRequest(method,channelId,messageId,payload){
   const response=await dcFetch("/api/discord/channels/"+encodeURIComponent(channelId)+"/messages/"+encodeURIComponent(messageId)+(method==="POST"&&payload?.emoji?"/reactions":method==="POST"&&typeof payload?.pinned==="boolean"?"/pin":""),{
     method,credentials:"same-origin",headers:payload?{"Content-Type":"application/json"}:undefined,body:payload?JSON.stringify(payload):undefined
@@ -1418,6 +1418,8 @@ async function dcMessageRequest(method,channelId,messageId,payload){
   return data;
 }
 function dcRefreshCurrentHistory(){
+  if(dcActiveForumThread)return dcOpenForumThread(dcActiveForumThread,true);
+  if(dcActiveChannel?.type==="forum")return dcOpenForumChannel(dcActiveChannel,true);
   if(dcActiveChannel)return dcOpenGuildChannel(dcActiveChannel,true);
   if(dcActiveUser)return dcOpenConversation(dcActiveUser,true);
 }
@@ -1686,7 +1688,7 @@ function dcRenderMessages(messages){
 async function dcOpenConversation(user,silent=false){
   if(!user?.id)return;
   if(dcActiveUser?.id!==user.id||dcActiveChannel)dcClearReplyTarget();
-  dcActiveUser=user;dcActiveChannel=null;dcActiveVoiceChannel=null;dcActiveGuild=null;dcActiveDmChannelId=null;dcSetMode("dm");
+  dcActiveUser=user;dcActiveChannel=null;dcActiveVoiceChannel=null;dcActiveForumThread=null;dcActiveGuild=null;dcActiveDmChannelId=null;document.getElementById("dcForumBackButton")?.remove();document.getElementById("dcForumThreadMenuButton")?.remove();document.getElementById("dcForumCreateButton")?.remove();dcSetMode("dm");
   const composerWrap=document.querySelector(".dc-composer-wrap");if(composerWrap)composerWrap.hidden=false;
   const title=document.getElementById("dcChatTitle"),subtitle=document.getElementById("dcChatSubtitle"),input=document.getElementById("dcMessageInput"),send=document.getElementById("dcSendButton"),hint=document.getElementById("dcComposerHint"),card=document.getElementById("dcRecipientCard");
   if(title)title.textContent=user.global_name||user.username;if(subtitle)subtitle.textContent="@"+user.username+" · "+user.id;
@@ -1720,18 +1722,19 @@ async function dcSendMessage(event){
   send.disabled=true;hint.textContent="Отправляем сообщение и вложения…";
   try{
     const form=new FormData();form.append("content",content);if(dcReplyTarget?.id)form.append("reply_to",String(dcReplyTarget.id));files.forEach(file=>form.append("files",file,file.name));
-    const url=dcActiveChannel?"/api/discord/channels/"+encodeURIComponent(dcActiveChannel.id)+"/messages":"/api/discord/dms/"+encodeURIComponent(dcActiveUser.id)+"/messages";
+    const sendChannelId=dcActiveForumThread?.id||dcActiveChannel?.id;
+    const url=sendChannelId?"/api/discord/channels/"+encodeURIComponent(sendChannelId)+"/messages":"/api/discord/dms/"+encodeURIComponent(dcActiveUser.id)+"/messages";
     const response=await dcFetch(url,{method:"POST",credentials:"same-origin",body:form});
     const raw=await response.text();let result={};try{result=raw?JSON.parse(raw):{};}catch{throw new Error("Сервер вернул неожиданный ответ.");}
     if(!response.ok)throw new Error(result.detail||"Не удалось отправить сообщение.");
     input.value="";if(filesInput)filesInput.value="";dcClearReplyTarget();dcCloseMentionPicker();dcCloseEmojiPicker();
     const preview=document.getElementById("dcFilePreview");if(preview){preview.replaceChildren();preview.hidden=true;}
-    if(dcActiveChannel)await dcOpenGuildChannel(dcActiveChannel,true);else await dcOpenConversation(dcActiveUser,true);
+    if(dcActiveForumThread)await dcOpenForumThread(dcActiveForumThread,true);else if(dcActiveChannel?.type==="forum")await dcOpenForumChannel(dcActiveChannel,true);else if(dcActiveChannel)await dcOpenGuildChannel(dcActiveChannel,true);else await dcOpenConversation(dcActiveUser,true);
     hint.textContent="Сообщение отправлено от имени бота.";
   }catch(error){hint.textContent=error.message;}
   finally{send.disabled=!!(dcActiveChannel&&!dcActiveChannel.can_send);input?.focus();}
 }
-let dcActiveGuild=null,dcActiveChannel=null,dcActiveVoiceChannel=null,dcGuildCache=[];
+let dcActiveGuild=null,dcActiveChannel=null,dcActiveVoiceChannel=null,dcActiveForumThread=null,dcForumPostCache=[],dcForumTagCache=[],dcGuildCache=[];
 let dcActiveDmChannelId=null,dcReplyTarget=null;
 let dcMemberCache=[];
 let dcMemberCacheByGuild=new Map();
@@ -2108,7 +2111,9 @@ function dcSaveAccessibilityPreferences(){
 }
 function dcRefreshAccessibilityViews(){
   if(dcActiveGuild)dcRenderGuildMembers();
-  if(dcActiveChannel)dcOpenGuildChannel(dcActiveChannel,true);
+  if(dcActiveForumThread)dcOpenForumThread(dcActiveForumThread,true);
+  else if(dcActiveChannel?.type==="forum")dcOpenForumChannel(dcActiveChannel,true);
+  else if(dcActiveChannel)dcOpenGuildChannel(dcActiveChannel,true);
   else if(dcActiveUser)dcOpenConversation(dcActiveUser,true);
 }
 function dcApplyAccessibilityPreferences(){
@@ -3358,7 +3363,7 @@ async function dcRefreshVoiceChannel(){
 }
 async function dcOpenVoiceChannel(channel){
   if(!channel?.id||!dcActiveGuild)return;
-  dcActiveChannel=null;dcActiveVoiceChannel=channel;dcActiveUser=null;dcActiveDmChannelId=null;dcClearReplyTarget();
+  dcActiveChannel=null;dcActiveVoiceChannel=channel;dcActiveForumThread=null;dcActiveUser=null;dcActiveDmChannelId=null;dcClearReplyTarget();document.getElementById("dcForumBackButton")?.remove();document.getElementById("dcForumThreadMenuButton")?.remove();document.getElementById("dcForumCreateButton")?.remove();
   dcSetMode("guild");
   document.querySelectorAll(".dc-channel-item").forEach(item=>item.classList.toggle("active",item.dataset.channelId===String(channel.id)));
   const title=document.getElementById("dcChatTitle"),subtitle=document.getElementById("dcChatSubtitle");
@@ -3414,7 +3419,7 @@ async function dcOpenVoiceChannel(channel){
   if(count)count.textContent=String((channel.members||[]).length);
 }
 async function dcOpenGuild(guild){
-  if(!guild?.id)return;dcActiveGuild=guild;dcActiveChannel=null;dcActiveVoiceChannel=null;dcActiveUser=null;dcActiveDmChannelId=null;dcClearReplyTarget();dcSetMode("guild");
+  if(!guild?.id)return;dcActiveGuild=guild;dcActiveChannel=null;dcActiveVoiceChannel=null;dcActiveForumThread=null;dcActiveUser=null;dcActiveDmChannelId=null;dcClearReplyTarget();document.getElementById("dcForumBackButton")?.remove();document.getElementById("dcForumThreadMenuButton")?.remove();document.getElementById("dcForumCreateButton")?.remove();dcSetMode("guild");
   const composerWrap=document.querySelector(".dc-composer-wrap");if(composerWrap)composerWrap.hidden=false;
   const list=document.getElementById("dcChannelList"),title=document.getElementById("dcChatTitle"),subtitle=document.getElementById("dcChatSubtitle"),input=document.getElementById("dcMessageInput"),send=document.getElementById("dcSendButton"),hint=document.getElementById("dcComposerHint"),card=document.getElementById("dcRecipientCard");
   if(title)title.textContent=guild.name;if(subtitle)subtitle.textContent="Выбери канал";if(input){input.value="";input.disabled=true;}if(send)send.disabled=true;if(hint)hint.textContent="Сообщения будут отправляться от имени Discord-бота.";if(card)card.textContent="Выбран сервер: "+guild.name;
@@ -3430,8 +3435,57 @@ async function dcOpenGuild(guild){
 
   }catch(error){if(dcActiveGuild?.id===guild.id&&list)list.textContent=error.message;}finally{dcChannelsLoading.delete(guild.id);}
 }
+function dcForumFavoriteKey(){return "gastworld.discord.forum-favorites."+dcActiveBotProvider+"."+(dcActiveGuild?.id||"");}
+function dcForumFavorites(){try{return new Set(JSON.parse(localStorage.getItem(dcForumFavoriteKey())||"[]").map(String));}catch{return new Set();}}
+function dcSetForumFavorite(threadId,enabled){const values=dcForumFavorites();if(enabled)values.add(String(threadId));else values.delete(String(threadId));localStorage.setItem(dcForumFavoriteKey(),JSON.stringify([...values]));}
+async function dcForumRequest(path,method="GET",payload=null){
+ const response=await dcFetch(path,{method,credentials:"same-origin",headers:payload?{"Content-Type":"application/json"}:undefined,body:payload?JSON.stringify(payload):undefined});
+ const raw=await response.text();let data={};try{data=raw?JSON.parse(raw):{};}catch{throw new Error("Сервер вернул неожиданный ответ.");}if(!response.ok)throw new Error(data.detail||"Действие с форумом не выполнено.");return data;
+}
+function dcForumHeaderButton(id,label,title,handler){const actions=document.querySelector(".dc-topbar-actions");if(!actions)return;document.getElementById(id)?.remove();const button=document.createElement("button");button.type="button";button.id=id;button.textContent=label;button.title=title;button.addEventListener("click",handler);actions.insertBefore(button,document.getElementById("dcRefreshChat")||null);}
+function dcForumToast(message){if(typeof showToast==="function")showToast(message);else alert(message);}
+async function dcOpenForumChannel(channel,silent=false){
+ if(!channel?.id||!dcActiveGuild)return;dcActiveChannel=channel;dcActiveForumThread=null;dcActiveVoiceChannel=null;dcActiveUser=null;dcActiveDmChannelId=null;dcClearReplyTarget();dcSetMode("guild");
+ document.querySelectorAll(".dc-channel-item").forEach(item=>item.classList.toggle("active",item.dataset.channelId===String(channel.id)));
+ const composer=document.querySelector(".dc-composer-wrap");if(composer)composer.hidden=true;
+ const title=document.getElementById("dcChatTitle"),subtitle=document.getElementById("dcChatSubtitle"),root=document.getElementById("dcChatMessages"),hint=document.getElementById("dcComposerHint");
+ if(title)title.textContent="▤ "+channel.name;if(subtitle)subtitle.textContent="Форум · "+dcActiveGuild.name;if(hint)hint.textContent="Выбери публикацию, чтобы открыть обсуждение, или создай новую.";
+ document.getElementById("dcForumThreadMenuButton")?.remove();document.getElementById("dcForumBackButton")?.remove();dcForumHeaderButton("dcForumCreateButton","＋ Создать публикацию","Создать новую публикацию",()=>dcOpenForumCreateDialog(channel));
+ if(root&&!silent)root.innerHTML='<div class="dc-live-loading">Загружаем публикации форума…</div>';
+ try{const data=await dcForumRequest("/api/discord/forums/"+encodeURIComponent(channel.id)+"/posts");if(dcActiveChannel?.id!==channel.id||dcActiveForumThread)return;dcForumPostCache=data.posts||[];dcForumTagCache=data.forum?.available_tags||channel.available_tags||[];dcRenderForumPosts(channel);}
+ catch(error){if(root){root.replaceChildren();const message=document.createElement("div");message.className="dc-live-error";message.textContent=error.message;root.append(message);}}
+}
+function dcRenderForumPosts(channel){
+ const root=document.getElementById("dcChatMessages");if(!root)return;root.replaceChildren();const wrap=document.createElement("section");wrap.className="dc-forum-browser";
+ const head=document.createElement("div");head.className="dc-forum-browser-head";const copy=document.createElement("div");const heading=document.createElement("h2");heading.textContent="Публикации";const description=document.createElement("p");description.textContent="Обсуждения форума · "+dcForumPostCache.length+" публикаций";copy.append(heading,description);
+ const search=document.createElement("input");search.type="search";search.className="dc-forum-search";search.placeholder="Поиск по публикациям…";const filter=document.createElement("select");filter.className="dc-forum-filter";filter.innerHTML='<option value="all">Все публикации</option><option value="favorites">Избранное</option><option value="open">Открытые</option><option value="archived">Закрытые</option>';const toolbar=document.createElement("div");toolbar.className="dc-forum-toolbar";toolbar.append(search,filter);head.append(copy,toolbar);wrap.append(head);
+ const tags=document.createElement("div");tags.className="dc-forum-tags";const allTag=document.createElement("button");allTag.type="button";allTag.className="is-active";allTag.textContent="Все метки";allTag.dataset.tagId="";tags.append(allTag);(dcForumTagCache||[]).forEach(tag=>{const b=document.createElement("button");b.type="button";b.textContent=tag.name;b.dataset.tagId=String(tag.id);tags.append(b);});
+ let activeTag="";tags.addEventListener("click",event=>{const b=event.target.closest("button[data-tag-id]");if(!b)return;activeTag=b.dataset.tagId;tags.querySelectorAll("button").forEach(x=>x.classList.toggle("is-active",x===b));render();});wrap.append(tags);
+ const list=document.createElement("div");list.className="dc-forum-post-list";wrap.append(list);
+ function render(){const term=search.value.trim().toLowerCase(),mode=filter.value,favorites=dcForumFavorites();const posts=dcForumPostCache.filter(post=>{if(mode==="favorites"&&!favorites.has(String(post.id)))return false;if(mode==="open"&&(post.archived||post.locked))return false;if(mode==="archived"&&!post.archived)return false;if(activeTag&&!(post.tags||[]).some(tag=>String(tag.id)===activeTag))return false;return !term||(post.name+" "+(post.starter?.content||"")+" "+(post.tags||[]).map(tag=>tag.name).join(" ")).toLowerCase().includes(term);}).sort((a,b)=>String(b.last_message_id||b.id).localeCompare(String(a.last_message_id||a.id)));
+  list.replaceChildren();if(!posts.length){const empty=document.createElement("div");empty.className="dc-forum-empty";empty.textContent="Публикаций по этому фильтру не найдено.";list.append(empty);return;}
+  posts.forEach(post=>{const card=document.createElement("article");card.className="dc-forum-post-card";const top=document.createElement("div");top.className="dc-forum-post-top";const open=document.createElement("button");open.type="button";open.className="dc-forum-post-open";open.textContent=post.name||"Без названия";open.addEventListener("click",()=>dcOpenForumThread(post));const status=document.createElement("span");status.className="dc-forum-post-status";status.textContent=post.locked?"🔒 Заблокирована":post.archived?"Закрыта":"Открыта";const menu=document.createElement("button");menu.type="button";menu.className="dc-forum-post-menu";menu.textContent="···";menu.title="Действия с публикацией";menu.addEventListener("click",event=>dcShowForumPostMenu(event,post));top.append(open,status,menu);card.append(top);
+   const body=document.createElement("p");body.className="dc-forum-post-preview";body.textContent=(post.starter?.content||"").slice(0,320)||"Нет текстового описания";card.append(body);const meta=document.createElement("div");meta.className="dc-forum-post-meta";const author=document.createElement("span");author.textContent=post.starter?.author?.global_name||post.starter?.author?.username||("Автор ID "+(post.owner_id||"неизвестен"));const replies=document.createElement("span");replies.textContent="💬 "+String(Math.max(0,(post.message_count||1)-1));const members=document.createElement("span");members.textContent="◉ "+String(post.member_count||0);const favorite=document.createElement("button");favorite.type="button";favorite.className="dc-forum-favorite"+(dcForumFavorites().has(String(post.id))?" is-active":"");favorite.textContent=dcForumFavorites().has(String(post.id))?"★":"☆";favorite.title="Добавить или убрать из избранного";favorite.addEventListener("click",()=>{const on=!dcForumFavorites().has(String(post.id));dcSetForumFavorite(post.id,on);favorite.textContent=on?"★":"☆";favorite.classList.toggle("is-active",on);if(filter.value==="favorites")render();});meta.append(author,replies,members,favorite);card.append(meta);
+   if((post.tags||[]).length){const tagRow=document.createElement("div");tagRow.className="dc-forum-post-tags";post.tags.forEach(tag=>{const pill=document.createElement("span");pill.textContent=tag.name;tagRow.append(pill);});card.append(tagRow);}card.addEventListener("dblclick",()=>dcOpenForumThread(post));list.append(card);});
+ }
+ search.addEventListener("input",render);filter.addEventListener("change",render);render();root.append(wrap);
+}
+async function dcOpenForumThread(post,silent=false){
+ if(!post?.id||!dcActiveChannel||dcActiveChannel.type!=="forum")return;dcActiveForumThread=post;dcClearReplyTarget();const composer=document.querySelector(".dc-composer-wrap");if(composer)composer.hidden=false;
+ const title=document.getElementById("dcChatTitle"),subtitle=document.getElementById("dcChatSubtitle"),input=document.getElementById("dcMessageInput"),send=document.getElementById("dcSendButton"),hint=document.getElementById("dcComposerHint"),card=document.getElementById("dcRecipientCard"),root=document.getElementById("dcChatMessages");
+ if(title)title.textContent=post.name||"Публикация";if(subtitle)subtitle.textContent="#"+dcActiveChannel.name+" · "+(post.archived?"Закрыта":post.locked?"Заблокирована":"Обсуждение");const canSend=!!dcActiveChannel.can_send_in_threads&&!post.archived&&!post.locked;if(input)input.disabled=!canSend;if(send)send.disabled=!canSend;if(hint)hint.textContent=canSend?"Ответ будет опубликован в этой теме от имени Discord-бота.":"Обсуждение закрыто или у бота нет права отправлять сообщения в ветках.";if(card)card.textContent=dcActiveGuild.name+" · "+dcActiveChannel.name+" · "+post.name;
+ dcForumHeaderButton("dcForumCreateButton","← Публикации","Вернуться к списку публикаций",()=>dcOpenForumChannel(dcActiveChannel));dcForumHeaderButton("dcForumBackButton","← Публикации","Вернуться к списку публикаций",()=>dcOpenForumChannel(dcActiveChannel));dcForumHeaderButton("dcForumThreadMenuButton","···","Действия с публикацией",event=>dcShowForumPostMenu(event,dcActiveForumThread));
+ if(root&&!silent)root.innerHTML='<div class="dc-live-loading">Загружаем обсуждение…</div>';
+ try{const data=await dcForumRequest("/api/discord/threads/"+encodeURIComponent(post.id)+"/messages");if(dcActiveForumThread?.id!==post.id)return;dcActiveForumThread={...post,...data.thread};if(input)input.disabled=!data.thread.can_send||data.thread.archived||data.thread.locked;if(send)send.disabled=!data.thread.can_send||data.thread.archived||data.thread.locked;if(hint)hint.textContent=data.thread.archived?"Публикация закрыта. Её можно открыть через меню действий.":data.thread.locked?"Публикация заблокирована. Её можно разблокировать через меню действий.":data.thread.can_send?"Ответ будет опубликован в обсуждении от имени бота.":"У бота нет права Send Messages in Threads.";dcRenderMessages(data.messages||[]);}
+ catch(error){if(root){root.replaceChildren();const message=document.createElement("div");message.className="dc-live-error";message.textContent=error.message;root.append(message);}}
+}
+async function dcForumThreadAction(action,post,payload={}){const result=await dcForumRequest("/api/discord/threads/"+encodeURIComponent(post.id)+"/actions","POST",{action,...payload});if(action==="delete"){dcActiveForumThread=null;await dcOpenForumChannel(dcActiveChannel,true);dcForumToast("Публикация удалена.");return result;}const notices={subscribe:"Бот подписался на публикацию.",unsubscribe:"Бот отписался от публикации.",archive:"Публикация закрыта.",unarchive:"Публикация открыта.",lock:"Публикация заблокирована.",unlock:"Публикация разблокирована.",pin:"Публикация закреплена.",unpin:"Публикация откреплена."};if(notices[action])dcForumToast(notices[action]);if(dcActiveChannel)await dcOpenForumChannel(dcActiveChannel,true);const fresh=dcForumPostCache.find(item=>String(item.id)===String(post.id));if(fresh&&dcActiveForumThread?.id===post.id)await dcOpenForumThread(fresh,true);return result;}
+async function dcOpenForumCreateDialog(channel){const title=window.prompt("Заголовок новой публикации:");if(title===null)return;const content=window.prompt("Текст публикации:");if(content===null)return;const available=dcForumTagCache||[];let tagIds=[];if(available.length){const tagText=window.prompt("Метки (названия через запятую). Доступные: "+available.map(tag=>tag.name).join(", "),"");if(tagText===null)return;const names=tagText.split(",").map(value=>value.trim().toLowerCase()).filter(Boolean);tagIds=available.filter(tag=>names.includes(tag.name.toLowerCase())).map(tag=>String(tag.id));}try{const result=await dcForumRequest("/api/discord/forums/"+encodeURIComponent(channel.id)+"/posts","POST",{title,content,tag_ids:tagIds});await dcOpenForumChannel(channel,true);const created=dcForumPostCache.find(post=>String(post.id)===String(result.thread?.id));if(created)await dcOpenForumThread(created);else dcForumToast("Публикация создана.");}catch(error){dcForumToast(error.message);}}
+function dcShowForumPostMenu(event,post){event?.preventDefault?.();event?.stopPropagation?.();document.querySelector(".dc-message-context")?.remove();const menu=document.createElement("div");menu.className="dc-message-context dc-forum-context";const favorite=dcForumFavorites().has(String(post.id));const actions=[["Открыть обсуждение",()=>dcOpenForumThread(post)],["Копировать ссылку",()=>navigator.clipboard.writeText(post.url||("https://discord.com/channels/"+dcActiveGuild.id+"/"+post.id))],[favorite?"Убрать из избранного":"Добавить в избранное",()=>{dcSetForumFavorite(post.id,!favorite);dcOpenForumChannel(dcActiveChannel,true);}],[post.is_subscribed?"Отписать бота от публикации":"Подписать бота на публикацию",()=>dcForumThreadAction(post.is_subscribed?"unsubscribe":"subscribe",post)],[post.starter?.pinned?"Открепить публикацию":"Закрепить публикацию",()=>dcForumThreadAction(post.starter?.pinned?"unpin":"pin",post)]];if(dcActiveChannel?.can_manage_threads){actions.push(["Изменить публикацию",async()=>{const title=window.prompt("Заголовок публикации:",post.name||"");if(title===null)return;const canEditBody=String(post.starter?.author?.id||"")===String(dcBotProfileCache?.bot?.id||"");const content=canEditBody?window.prompt("Текст публикации:",post.starter?.content||""):"";if(content===null)return;await dcForumThreadAction("edit",post,{title,content});}]);actions.push([post.archived?"Открыть публикацию":"Закрыть публикацию",()=>dcForumThreadAction(post.archived?"unarchive":"archive",post)]);actions.push([post.locked?"Разблокировать публикацию":"Заблокировать публикацию",()=>dcForumThreadAction(post.locked?"unlock":"lock",post)]);actions.push(["Удалить публикацию",async()=>{if(window.confirm("Удалить публикацию и всю историю обсуждения без возможности восстановления?"))await dcForumThreadAction("delete",post);}]);}actions.forEach(([label,action])=>{const button=document.createElement("button");button.type="button";button.textContent=label;button.addEventListener("click",async()=>{try{await action();}catch(error){dcForumToast(error.message);}menu.remove();});menu.append(button);});document.body.append(menu);const x=Math.min(event?.clientX||window.innerWidth/2,window.innerWidth-260),y=Math.min(event?.clientY||window.innerHeight/2,window.innerHeight-360);menu.style.left=Math.max(8,x)+"px";menu.style.top=Math.max(8,y)+"px";setTimeout(()=>document.addEventListener("click",()=>menu.remove(),{once:true}),0);}
 async function dcOpenGuildChannel(channel,silent=false){
   if(!channel?.id||!dcActiveGuild)return;
+  if(channel.type==="forum")return dcOpenForumChannel(channel,silent);
+  dcActiveForumThread=null;document.getElementById("dcForumBackButton")?.remove();document.getElementById("dcForumThreadMenuButton")?.remove();document.getElementById("dcForumCreateButton")?.remove();
   if(dcActiveChannel?.id!==channel.id||dcActiveUser)dcClearReplyTarget();
   dcActiveChannel=channel;dcActiveVoiceChannel=null;dcActiveUser=null;dcActiveDmChannelId=null;const composerWrap=document.querySelector(".dc-composer-wrap");if(composerWrap)composerWrap.hidden=false;document.querySelectorAll(".dc-channel-item").forEach(x=>x.classList.toggle("active",x.dataset.channelId===channel.id));
   const title=document.getElementById("dcChatTitle"),subtitle=document.getElementById("dcChatSubtitle"),input=document.getElementById("dcMessageInput"),send=document.getElementById("dcSendButton"),hint=document.getElementById("dcComposerHint"),card=document.getElementById("dcRecipientCard"),root=document.getElementById("dcChatMessages");
