@@ -3032,3 +3032,13 @@ API / CAPABILITY MATRIX (do not confuse Discord client features with bot feature
 - CI подтверждён: runs `47511258191` (commit `e237368...`), `47511316508` (commit `6fcdb068...`), `47511392324` (commit `4e87d171...`) и `47511419290` (README commit `c996a22...`) завершились `completed / success`. Во всех запусках успешны Compile Python modules, Run tests и Validate Codespaces configuration.
 - Для применения нужно синхронизировать репозиторий `Ticket-Bot` на отдельном Bot-Hosting service и перезапустить именно Ticket Bot, не основной GastWorld Bot. После обновления заново опубликовать существующую панель Ticket Bot через раздел Ticket Bot в веб-панели GastWorld, чтобы заменить старый компонент на новую кнопку и обновить описание Embed.
 - Канал логов Ticket Bot должен быть настроен: существующий close/transcript pipeline требует log_channel_id. Live Discord тест, выдача ролей/прав, доступность указанных каналов и фактическая отправка DM пока не проверялись. GitHub CI не заменяет тест на работающем Discord.
+
+
+83. ИСПРАВЛЕНИЕ DISCORD 10008 UNKNOWN MESSAGE В TICKET-BOT (2026-12-05)
+- Пользователь прислал runtime logs отдельного Ticket Bot. Gateway многократно пишет `successfully RESUMED`: это успешное восстановление Discord Gateway session, не ошибка и не падение процесса.
+- `WARNING: Invalid HTTP request received` — отдельное предупреждение HTTP-сервера; само по себе не доказывает неисправность Discord interactions.
+- Ошибка управления тикетом: `discord.errors.NotFound: 404 Not Found (error code: 10008): Unknown Message`, появлялась на `interaction.followup.send(message, ephemeral=True)` внутри `handle_ticket_action`; exception handler повторно пытался использовать followup и порождал второй traceback.
+- В `Ticket-Bot/ticketbot/discord_bot.py` commit `25a4321b8addba1d4c94ac624a78b5dc698ca476` обработчик `handle_ticket_action` изменён: после defer успешный ответ редактирует исходный ephemeral acknowledgement через `interaction.edit_original_response`, а не создаёт followup; при Discord 10008 повторная отправка через тот же interaction больше не выполняется, пишется диагностический warning с action/ticket/interaction IDs.
+- Close продолжает открывать Modal с обязательной причиной; изменён только обработчик действий claim/reopen и ответов на них.
+- CI workflow для commit `25a4321b8addba1d4c94ac624a78b5dc698ca476` run `47511805273` был queued при обновлении памятки; проверить финальный статус до заявления о прохождении CI.
+- Для применения синхронизировать отдельный Ticket-Bot service с GitHub и перезапустить. После перезапуска проверить Claim, Reopen и Close. Основной GastWorld Bot не затрагивать.
