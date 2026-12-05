@@ -3522,7 +3522,7 @@ function dcApplyProviderBrand(){
 }
 function loadBotDiscord(){
   if(currentSessionUser?.ticketbot_only && currentTicketBotAccess==="admin")dcActiveBotProvider="ticketbot";
-  if(dcPollTimer)clearInterval(dcPollTimer);dcActiveUser=null;dcActiveChannel=null;dcActiveGuild=null;dcActiveDmChannelId=null;dcReplyTarget=null;
+  if(dcPollTimer)clearInterval(dcPollTimer);dcActiveUser=null;dcActiveChannel=null;dcActiveForumThread=null;dcActiveGuild=null;dcActiveDmChannelId=null;dcReplyTarget=null;
   const search=document.getElementById("dcUserSearch"),searchButton=document.getElementById("dcSearchButton"),refresh=document.getElementById("dcRefreshDms"),refreshChat=document.getElementById("dcRefreshChat"),form=document.getElementById("dcComposerForm");
   document.getElementById("dcServerSettingsButton")?.addEventListener("click",()=>dcOpenServerSettings(dcActiveBotProvider==="ticketbot"?"channels":"overview"));
   document.getElementById("dcAccessibilityButton")?.addEventListener("click",dcOpenAccessibilitySettings);
@@ -3543,7 +3543,7 @@ function loadBotDiscord(){
       if(dcPollTimer){clearInterval(dcPollTimer);dcPollTimer=null;}
       dcMemberCache=[];dcMemberCacheByGuild.clear();dcMemberRolesByGuild.clear();dcChannelsCacheByGuild.clear();
       dcMembersLoading.clear();dcChannelsLoading.clear();dcGuildCache=[];dcConversationCache=[];
-      dcActiveUser=null;dcActiveChannel=null;dcActiveVoiceChannel=null;dcActiveGuild=null;dcActiveDmChannelId=null;dcReplyTarget=null;
+      dcActiveUser=null;dcActiveChannel=null;dcActiveVoiceChannel=null;dcActiveForumThread=null;dcActiveGuild=null;dcActiveDmChannelId=null;dcReplyTarget=null;
       dcBotProfileCache=null;
       const dmList=document.getElementById("dcDmList"),channelList=document.getElementById("dcChannelList"),memberList=document.getElementById("dcMemberList"),chat=document.getElementById("dcChatMessages"),guildRail=document.getElementById("dcGuildList");
       if(dmList)dmList.replaceChildren(Object.assign(document.createElement("div"),{className:"dc-live-loading",textContent:"Загружаем диалоги…"}));
