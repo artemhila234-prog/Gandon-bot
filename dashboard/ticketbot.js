@@ -484,7 +484,13 @@ window.loadTicketBot = async function(section, sessionUser = {}) {
     const color=input("color","#5865f2");
     const welcome=textarea("Thanks for contacting support. A team member will be with you shortly.","Приветственное сообщение внутри тикета.",3);
     const formFields=textarea("[]",'[{"label":"Описание проблемы","style":"paragraph","required":true}]',4);
-    const options=textarea("[]",'[{"label":"Техническая проблема","value":"technical","description":"Ошибки и неисправности"}]',4);
+    const defaultPanelOptions=[{label:"Техническая проблема",value:"technical",description:"Ошибки и неисправности"}];
+    const options=textarea("[]",JSON.stringify(defaultPanelOptions,null,2),4);
+    openMode.addEventListener("change",()=>{
+      if(openMode.value==="select"&&!options.value.trim()){
+        options.value=JSON.stringify(defaultPanelOptions,null,2);
+      }
+    });
     const schedule=select((schedules.schedules||[]).map(x=>({label:x.name+" · #"+x.id,value:x.id})),null,"Без расписания поддержки");
     const enabled=input("checkbox","");enabled.checked=true;
     const publish=input("checkbox","");publish.checked=true;
@@ -520,7 +526,8 @@ window.loadTicketBot = async function(section, sessionUser = {}) {
       color.value="#"+Number(panel.color||0x5865F2).toString(16).padStart(6,"0").slice(-6);
       welcome.value=panel.welcome_message||"";
       formFields.value=JSON.stringify(panel.form||[],null,2);
-      options.value=JSON.stringify(panel.options||[],null,2);
+      const panelOptions=Array.isArray(panel.options)?panel.options:[];
+      options.value=JSON.stringify(panelOptions.length?panelOptions:(panel.open_mode==="select"?defaultPanelOptions:[]),null,2);
       enabled.checked=!!panel.is_enabled;
       publish.checked=false;
       schedule.value=String(panel.schedule_id||"");
@@ -564,8 +571,20 @@ window.loadTicketBot = async function(section, sessionUser = {}) {
           is_enabled:enabled.checked,publish:publish.checked
         };
         if(!data.target_channel_id) throw new Error("Выбери канал публикации.");
+        if(data.open_mode==="select"&&(!Array.isArray(data.options)||!data.options.length)){
+          data.options=defaultPanelOptions;
+          options.value=JSON.stringify(defaultPanelOptions,null,2);
+          showNotice("Для меню выбора добавлена категория по умолчанию. При необходимости измени её перед следующим сохранением.","info");
+        }
         save.disabled=true;
         const result=await request("/panels","POST",data);
+        const savedSupport=(result.panel?.support_roles||[]).map(String).sort();
+        const savedAdmins=(result.panel?.admin_roles||[]).map(String).sort();
+        const expectedSupport=[...data.support_roles].map(String).sort();
+        const expectedAdmins=[...data.admin_roles].map(String).sort();
+        if(JSON.stringify(savedSupport)!==JSON.stringify(expectedSupport)||JSON.stringify(savedAdmins)!==JSON.stringify(expectedAdmins)){
+          throw new Error("Ticket Bot не подтвердил сохранение выбранных ролей. Повтори попытку и проверь список ролей сервера.");
+        }
         showNotice(result.published?"Панель сохранена и опубликована в Discord.":"Панель сохранена.","success");
         await renderPanels();
       } catch(error){showError(error);}
