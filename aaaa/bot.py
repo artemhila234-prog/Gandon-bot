@@ -5137,8 +5137,9 @@ async def panel_guild_channels(guild_id):
                 "can_send": bool(permissions.send_messages),
                 "can_history": bool(permissions.read_message_history),
                 "can_manage_threads": bool(permissions.manage_threads),
+                "can_manage_messages": bool(permissions.manage_messages),
                 "can_send_in_threads": bool(permissions.send_messages_in_threads),
-                "can_pin_messages": bool(permissions.pin_messages or permissions.manage_messages),
+                "can_pin_messages": bool(permissions.manage_threads),
                 "available_tags": [{"id": str(tag.id), "name": tag.name, "moderated": bool(getattr(tag, "moderated", False))} for tag in channel.available_tags],
             })
         elif isinstance(channel, discord.TextChannel):
@@ -5790,18 +5791,26 @@ async def panel_forum_thread_action(thread_id, action, payload=None):
     elif action == "unsubscribe":
         await thread.leave()
     elif action in {"archive", "unarchive", "lock", "unlock"}:
+        was_archived = bool(thread.archived)
+        if was_archived and action not in {"unarchive", "archive"}:
+            thread = await thread.edit(archived=False, reason="GastWorld Discord dashboard")
         changes = {}
         if action in {"archive", "unarchive"}:
             changes["archived"] = action == "archive"
         else:
             changes["locked"] = action == "lock"
-        await thread.edit(**changes, reason="GastWorld Discord dashboard")
-    elif action == "pin":
-        if not getattr(thread.flags, "pinned", False):
-            await thread.edit(pinned=True, reason="GastWorld Discord dashboard")
-    elif action == "unpin":
-        if getattr(thread.flags, "pinned", False):
-            await thread.edit(pinned=False, reason="GastWorld Discord dashboard")
+        thread = await thread.edit(**changes, reason="GastWorld Discord dashboard")
+        if was_archived and action in {"lock", "unlock"}:
+            thread = await thread.edit(archived=True, reason="GastWorld Discord dashboard")
+    elif action in {"pin", "unpin"}:
+        was_archived = bool(thread.archived)
+        if was_archived:
+            thread = await thread.edit(archived=False, reason="GastWorld Discord dashboard")
+        should_pin = action == "pin"
+        if bool(getattr(thread.flags, "pinned", False)) != should_pin:
+            thread = await thread.edit(pinned=should_pin, reason="GastWorld Discord dashboard")
+        if was_archived:
+            thread = await thread.edit(archived=True, reason="GastWorld Discord dashboard")
     elif action == "edit":
         title = str(payload.get("title") or "").strip()[:100]
         if not title:
@@ -5887,7 +5896,8 @@ async def panel_channel_send(channel_id, content, files=None, reply_to=None):
     if not isinstance(channel, (discord.TextChannel, discord.Thread)):
         raise ValueError("Отправлять можно только в текстовые каналы и ветки.")
     permissions = channel.permissions_for(channel.guild.me)
-    if not permissions.view_channel or not permissions.send_messages or (files and not permissions.attach_files):
+    can_send = permissions.send_messages_in_threads if isinstance(channel, discord.Thread) else permissions.send_messages
+    if not permissions.view_channel or not can_send or (files and not permissions.attach_files):
         raise PermissionError("У бота нет прав отправлять сообщения или прикреплять файлы в этот канал.")
     reference = None
     if reply_to:
