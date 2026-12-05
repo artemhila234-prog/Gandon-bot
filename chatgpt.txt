@@ -3042,3 +3042,9 @@ API / CAPABILITY MATRIX (do not confuse Discord client features with bot feature
 - Close продолжает открывать Modal с обязательной причиной; изменён только обработчик действий claim/reopen и ответов на них.
 - CI workflow для commit `25a4321b8addba1d4c94ac624a78b5dc698ca476` run `47511805273` был queued при обновлении памятки; проверить финальный статус до заявления о прохождении CI.
 - Для применения синхронизировать отдельный Ticket-Bot service с GitHub и перезапустить. После перезапуска проверить Claim, Reopen и Close. Основной GastWorld Bot не затрагивать.
+
+
+84. CI ПОДТВЕРЖДЕНИЕ FIX 10008 (2026-12-05)
+- Ticket-Bot commit `25a4321b8addba1d4c94ac624a78b5dc698ca476`, workflow run `47511805273` завершился `completed / success`.
+- Шаги Compile Python modules, Run tests и Validate Codespaces configuration — success.
+- Исправление ожидает деплоя/перезапуска отдельного Ticket-Bot сервиса и проверки кнопок в живом Discord; CI не подтверждает runtime поведение.
