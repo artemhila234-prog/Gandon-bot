@@ -5685,6 +5685,7 @@ async def panel_forum_posts(channel_id, include_archived=True):
             "created_at": thread.created_at.isoformat() if thread.created_at else "",
             "archived": bool(thread.archived),
             "locked": bool(thread.locked),
+            "pinned": bool(getattr(thread.flags, "pinned", False)),
             "message_count": int(thread.message_count or 0),
             "member_count": int(thread.member_count or 0),
             "last_message_id": str(thread.last_message_id or ""),
@@ -5782,7 +5783,7 @@ async def panel_forum_thread_action(thread_id, action, payload=None):
     permissions = thread.permissions_for(thread.guild.me)
     payload = payload or {}
     action = str(action or "").strip().lower()
-    if action in {"archive", "unarchive", "lock", "unlock", "delete", "edit"} and not permissions.manage_threads:
+    if action in {"archive", "unarchive", "lock", "unlock", "delete", "edit", "pin", "unpin"} and not permissions.manage_threads:
         raise PermissionError("Для управления публикациями боту требуется право Manage Threads.")
     if action == "subscribe":
         await thread.join()
@@ -5796,22 +5797,34 @@ async def panel_forum_thread_action(thread_id, action, payload=None):
             changes["locked"] = action == "lock"
         await thread.edit(**changes, reason="GastWorld Discord dashboard")
     elif action == "pin":
-        if not (permissions.pin_messages or permissions.manage_messages):
-            raise PermissionError("Для закрепления публикации боту нужно право Pin Messages.")
-        starter = await thread.fetch_message(thread.id)
-        if not starter.pinned:
-            await starter.pin(reason="GastWorld Discord dashboard")
+        if not getattr(thread.flags, "pinned", False):
+            await thread.edit(pinned=True, reason="GastWorld Discord dashboard")
     elif action == "unpin":
-        if not (permissions.pin_messages or permissions.manage_messages):
-            raise PermissionError("Для открепления публикации боту нужно право Pin Messages.")
-        starter = await thread.fetch_message(thread.id)
-        if starter.pinned:
-            await starter.unpin(reason="GastWorld Discord dashboard")
+        if getattr(thread.flags, "pinned", False):
+            await thread.edit(pinned=False, reason="GastWorld Discord dashboard")
     elif action == "edit":
         title = str(payload.get("title") or "").strip()[:100]
         if not title:
             raise ValueError("Заголовок публикации не может быть пустым.")
-        await thread.edit(name=title, reason="GastWorld Discord dashboard")
+        was_archived = bool(thread.archived)
+        if was_archived:
+            await thread.edit(archived=False, reason="GastWorld Discord dashboard")
+        edit_kwargs = {"name": title, "reason": "GastWorld Discord dashboard"}
+        tag_ids = payload.get("tag_ids")
+        if tag_ids is not None:
+            available = {str(tag.id): tag for tag in thread.parent.available_tags}
+            selected_tags = []
+            for tag_id in tag_ids:
+                tag = available.get(str(tag_id))
+                if tag is None:
+                    raise ValueError("Одна из выбранных меток форума больше недоступна.")
+                if getattr(tag, "moderated", False) and not permissions.manage_threads:
+                    raise PermissionError("Для установки одной из выбранных меток требуется Manage Threads.")
+                selected_tags.append(tag)
+            if len(selected_tags) > 5:
+                raise ValueError("К публикации можно применить не больше пяти меток.")
+            edit_kwargs["applied_tags"] = selected_tags
+        await thread.edit(**edit_kwargs)
         content = str(payload.get("content") or "").strip()
         content_updated = False
         if content:
@@ -5820,6 +5833,8 @@ async def panel_forum_thread_action(thread_id, action, payload=None):
                 raise PermissionError("Заголовок изменён, но текст чужой публикации может изменить только её автор. Ответь в обсуждении или попроси автора отредактировать текст.")
             await starter.edit(content=content)
             content_updated = True
+        if was_archived:
+            await thread.edit(archived=True, reason="GastWorld Discord dashboard")
         return {"ok": True, "action": action, "content_updated": content_updated, "thread": {"id": str(thread.id), "name": thread.name}}
     elif action == "delete":
         await thread.delete(reason="Удалено через GastWorld Discord dashboard")
