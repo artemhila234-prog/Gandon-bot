@@ -5139,7 +5139,7 @@ async def panel_guild_channels(guild_id):
                 "can_manage_threads": bool(permissions.manage_threads),
                 "can_manage_messages": bool(permissions.manage_messages),
                 "can_send_in_threads": bool(permissions.send_messages_in_threads),
-                "can_pin_messages": bool(permissions.manage_threads),
+                "can_pin_messages": bool(permissions.pin_messages or permissions.manage_messages),
                 "available_tags": [{"id": str(tag.id), "name": tag.name, "moderated": bool(getattr(tag, "moderated", False))} for tag in channel.available_tags],
             })
         elif isinstance(channel, discord.TextChannel):
