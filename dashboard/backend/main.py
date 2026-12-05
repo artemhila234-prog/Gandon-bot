@@ -1977,6 +1977,75 @@ async def api_discord_guild_channels(guild_id: str, request: Request):
     except Exception as error:
         raise HTTPException(status_code=502, detail=f"Не удалось загрузить каналы: {str(error)[:300]}")
 
+@app.get("/api/discord/forums/{channel_id}/posts")
+async def api_discord_forum_posts(channel_id: str, request: Request):
+    await require_access(request, "adm")
+    if not channel_id.isdigit():
+        raise HTTPException(status_code=400, detail="Некорректный ID форума.")
+    try:
+        return await get_dm_controller("discord_forum_posts")(channel_id, True)
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)[:300])
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)[:300])
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=f"Не удалось загрузить публикации форума: {str(error)[:300]}")
+
+
+@app.post("/api/discord/forums/{channel_id}/posts")
+async def api_discord_forum_post_create(channel_id: str, request: Request):
+    await require_access(request, "adm")
+    if not channel_id.isdigit():
+        raise HTTPException(status_code=400, detail="Некорректный ID форума.")
+    try:
+        payload = await request.json()
+        return await get_dm_controller("discord_forum_create_post")(
+            channel_id,
+            str(payload.get("title") or ""),
+            str(payload.get("content") or ""),
+            payload.get("tag_ids") or [],
+        )
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)[:300])
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)[:300])
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=f"Не удалось создать публикацию: {str(error)[:300]}")
+
+
+@app.get("/api/discord/threads/{thread_id}/messages")
+async def api_discord_thread_history(thread_id: str, request: Request):
+    await require_access(request, "adm")
+    if not thread_id.isdigit():
+        raise HTTPException(status_code=400, detail="Некорректный ID публикации.")
+    try:
+        return await get_dm_controller("discord_thread_history")(thread_id, 100)
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)[:300])
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)[:300])
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=f"Не удалось открыть обсуждение: {str(error)[:300]}")
+
+
+@app.post("/api/discord/threads/{thread_id}/actions")
+async def api_discord_thread_action(thread_id: str, request: Request):
+    await require_access(request, "adm")
+    if not thread_id.isdigit():
+        raise HTTPException(status_code=400, detail="Некорректный ID публикации.")
+    try:
+        payload = await request.json()
+        return await get_dm_controller("discord_forum_thread_action")(
+            thread_id, str(payload.get("action") or ""), payload
+        )
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)[:300])
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)[:300])
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=f"Не удалось выполнить действие с публикацией: {str(error)[:300]}")
+
+
 @app.get("/api/discord/guilds/{guild_id}/emojis")
 async def api_discord_guild_emojis(guild_id: str, request: Request):
     await require_access(request, "adm")
